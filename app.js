@@ -46,12 +46,15 @@ let dbp;
 function db() {
   if (!dbp) {
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('progress-photos', 2);
+      const r = indexedDB.open('progress-photos', 3);
       r.onupgradeneeded = () => {
         const d = r.result;
         if (!d.objectStoreNames.contains('checkins')) d.createObjectStore('checkins', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+        // alignment lives apart from the photo files: Safari breaks a photo's image
+        // data when its record is rewritten, so photo records are written only once
+        if (!d.objectStoreNames.contains('place')) d.createObjectStore('place', { keyPath: 'id' });
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -94,7 +97,12 @@ async function load() {
   S.fields = (f && f.list) || [];
   S.checkins = c.sort(byDate);
   S.photos = new Map(p.map((x) => [x.id, x]));
-  for (const ph of S.photos.values()) if (migratePhoto(ph)) await put('photos', ph);
+  const places = new Map((await getAll('place')).map((x) => [x.id, x]));
+  for (const ph of S.photos.values()) {
+    const pl = places.get(ph.id);
+    if (pl) { ph.c = pl.c; ph.T = pl.T; ph.auto = pl.auto; delete ph.align; }
+    else { migratePhoto(ph); await savePlace(ph); }
+  }
 }
 
 const urls = new Map();
@@ -115,10 +123,11 @@ function dropUrl(id) {
 async function gc() {
   const used = new Set(S.checkins.flatMap((c) => Object.values(c.photos).filter(Boolean)));
   for (const id of [...S.photos.keys()]) {
-    if (!used.has(id)) { await del('photos', id); S.photos.delete(id); dropUrl(id); }
+    if (!used.has(id)) { await del('photos', id); await del('place', id); S.photos.delete(id); dropUrl(id); }
   }
 }
 
+const savePlace = (ph) => put('place', { id: ph.id, c: ph.c, T: ph.T, auto: !!ph.auto });
 async function saveFields() { await put('meta', { key: 'fields', list: S.fields }); }
 const fmtNum = (v) => String(Math.round(v * 10) / 10);
 const parseNum = (raw) => {
@@ -206,6 +215,7 @@ async function photoFromFile(file) {
   const out = await makePhoto(bmp, { taken: taken ? taken.getTime() : null });
   bmp.close && bmp.close();
   await put('photos', out.rec);
+  await savePlace(out.rec);
   S.photos.set(out.rec.id, out.rec);
   return out;
 }
@@ -636,7 +646,7 @@ function bindStage(A, B, pa, pb, tag) {
   let saveT;
   const save = () => {
     clearTimeout(saveT);
-    saveT = setTimeout(async () => { setPlaced(a, photo, ref); photo.auto = false; await put('photos', photo); }, 250);
+    saveT = setTimeout(async () => { setPlaced(a, photo, ref); photo.auto = false; await savePlace(photo); }, 250);
   };
   stage._zoom = (f) => {
     const cx = 0.5, cy = 0.5;
@@ -687,7 +697,7 @@ async function realign(photo) {
   if (!r) return false;
   Object.assign(photo, r.body);
   photo.auto = true;
-  await put('photos', photo);
+  await savePlace(photo);
   return true;
 }
 
@@ -809,7 +819,7 @@ function openSettings() {
     else if (k === 'restore') { close(); restore(); }
     else if (k === 'wipe') {
       if (!confirm('Delete all check-ins and photos from this phone? This cannot be undone.')) return;
-      await clear('checkins'); await clear('photos'); await clear('meta');
+      await clear('checkins'); await clear('photos'); await clear('meta'); await clear('place');
       [...urls.keys()].forEach(dropUrl);
       S.checkins = []; S.photos = new Map(); S.fields = [];
       close(); render();
@@ -891,14 +901,15 @@ async function realignAll() {
   toast(`Aligned ${ok} of ${ids.length} photos.`);
 }
 
-const blobToB64 = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(b); });
+const blobToB64 = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => res(null); r.readAsDataURL(b); });
 const b64ToBlob = async (s) => (await fetch('data:image/jpeg;base64,' + s)).blob();
 
 async function backup() {
   toast('Preparing backup…', 0);
   const photos = [];
   for (const p of S.photos.values()) {
-    photos.push({ id: p.id, w: p.w, h: p.h, c: p.c, T: p.T, auto: p.auto, taken: p.taken || null, data: await blobToB64(p.blob) });
+    const data = await blobToB64(p.blob);
+    if (data) photos.push({ id: p.id, w: p.w, h: p.h, c: p.c, T: p.T, auto: p.auto, taken: p.taken || null, data });
   }
   const json = JSON.stringify({ app: 'progress-photos', v: 1, exported: new Date().toISOString(), checkins: S.checkins, fields: S.fields, photos });
   const name = `progress-backup-${todayISO()}.json`;
@@ -937,16 +948,18 @@ async function restore() {
   const when = data.exported ? new Date(data.exported).toLocaleDateString('en-GB') : 'unknown date';
   if (!confirm(`Replace everything on this phone with the backup from ${when} (${data.checkins.length} check-ins)?`)) return;
   toast('Restoring…', 0);
-  await clear('checkins'); await clear('photos');
+  await clear('checkins'); await clear('photos'); await clear('place');
   [...urls.keys()].forEach(dropUrl);
   S.photos = new Map();
   for (const p of data.photos) {
+    if (!p.data) continue;
     const blob = await b64ToBlob(p.data);
     const bmp = await createImageBitmap(blob);
     const thumb = await toBlob(scaleTo(bmp, 420), 0.8);
     const rec = { id: p.id, blob, thumb, w: p.w, h: p.h, c: p.c, T: p.T, align: p.align, auto: p.auto, taken: p.taken };
     migratePhoto(rec);
     await put('photos', rec);
+    await savePlace(rec);
     S.photos.set(rec.id, rec);
   }
   await clear('meta');
@@ -1024,6 +1037,7 @@ async function addDemo() {
       const f = drawFigure(p.k, m / (months - 1), j);
       const { rec } = await makePhoto(f.canvas, { body: bodyFromPoints(f.sm, f.hm) });
       await put('photos', rec);
+      await savePlace(rec);
       S.photos.set(rec.id, rec);
       photos[p.k] = rec.id;
     }
@@ -1068,7 +1082,7 @@ app.addEventListener('click', async (e) => {
       const w = (photo.w * s) / ref.w, hh = (photo.h * s) / ref.h;
       setPlaced({ w, l: (1 - w) / 2, t: (1 - hh) / 2 }, photo, ref);
       photo.auto = false;
-      await put('photos', photo);
+      await savePlace(photo);
     } else {
       toast('Detecting body…', 0);
       try {
