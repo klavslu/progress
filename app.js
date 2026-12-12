@@ -366,7 +366,7 @@ function measureChips(c, idx) {
 function renderTimeline() {
   const more = `<button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.more}</button>`;
   if (!S.checkins.length) {
-    app.innerHTML = `${topbar('Progress', more)}
+    app.innerHTML = `${topbar('KK Fitness', more)}
       <div class="empty">
         <h2>No check-ins yet</h2>
         <p>Add your monthly photos (side, front, flexed front) and your weight.</p>
@@ -402,7 +402,7 @@ function renderTimeline() {
       <div class="thumbs">${POSES.map((p) => (c.photos[p.k] ? frame(c.photos[p.k]) : `<div class="frame empty-slot"><span>${p.l}</span></div>`)).join('')}</div>
     </li>`;
   }).join('');
-  app.innerHTML = `${topbar('Progress', more)}${summary}<ul class="list">${items}</ul>
+  app.innerHTML = `${topbar('KK Fitness', more)}${summary}<ul class="list">${items}</ul>
     <button class="fab" data-act="new" aria-label="New check-in">${ICON.plus}</button>`;
 }
 
@@ -921,7 +921,7 @@ async function backup() {
     if (data) photos.push({ id: p.id, w: p.w, h: p.h, c: p.c, T: p.T, auto: p.auto, taken: p.taken || null, data });
   }
   const json = JSON.stringify({ app: 'progress-photos', v: 1, exported: new Date().toISOString(), checkins: S.checkins, fields: S.fields, photos });
-  const name = `progress-backup-${todayISO()}.json`;
+  const name = `kk-fitness-backup-${todayISO()}.json`;
   const file = new File([json], name, { type: 'application/json' });
   $('#toast').hidden = true;
   const mb = (file.size / 1048576).toFixed(1);
@@ -953,7 +953,7 @@ async function restore() {
   if (!file) return;
   let data;
   try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
-  if (!data || data.app !== 'progress-photos') { toast('That isn’t a Progress backup file.'); return; }
+  if (!data || data.app !== 'progress-photos') { toast('That isn’t a KK Fitness backup file.'); return; }
   const when = data.exported ? new Date(data.exported).toLocaleDateString('en-GB') : 'unknown date';
   if (!confirm(`Replace everything on this phone with the backup from ${when} (${data.checkins.length} check-ins)?`)) return;
   toast('Restoring…', 0);
