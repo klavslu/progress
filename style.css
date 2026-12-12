@@ -1,12 +1,15 @@
 :root {
-  --bg: #0a0a0a;
-  --s1: #141414;
-  --s2: #1e1e1e;
-  --s3: #2a2a2a;
-  --line: #242424;
-  --tx: #f2f2f2;
-  --mu: #8d8d8d;
-  --mu2: #5a5a5a;
+  --bg: #070c14;
+  --s1: #0f1724;
+  --s2: #172235;
+  --s3: #243450;
+  --line: #1a2639;
+  --tx: #eef5ff;
+  --mu: #8b9cb4;
+  --mu2: #56677f;
+  --accent: #38b6ff;   /* icon blue */
+  --accent2: #9fe9fb;  /* icon light cyan */
+  --ink: #06213a;      /* icon navy, text on blue */
   --danger: #ff6b5e;
   --tabh: 56px;
   --st: env(safe-area-inset-top);
@@ -246,3 +249,26 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .top-r { display: flex; align-items: center; gap: 2px; }
 .icon-btn.on { color: var(--tx); background: var(--s2); }
 body.bw .frame img, body.bw .layer img { filter: grayscale(1); }
+
+/* KK Fitness theme: dark navy with blue accents from the icon */
+.tabs { background: rgba(7,12,20,.86); }
+.tabs button.on { color: var(--accent); }
+.frame { background: #0b1320; }
+.card:active { background: #131d2d; }
+.fab, .btn.primary { background: var(--accent); color: var(--ink); }
+.fab { box-shadow: 0 6px 24px rgba(56,182,255,.35); }
+.btn.primary:active { background: var(--accent2); }
+.seg button.on { background: var(--s3); color: var(--accent2); }
+.sheet-h button.strong, .link { color: var(--accent); }
+.summary { background: linear-gradient(140deg, #12294a 0%, var(--s1) 70%); border: 1px solid rgba(56,182,255,.14); }
+.spark { color: var(--accent); }
+.icon-btn.on { color: var(--accent); background: rgba(56,182,255,.14); }
+.align-on .frame, .grid3 .it.on .frame { outline-color: var(--accent); }
+.play { background: var(--accent); color: var(--ink); }
+.change b, .pickers .change b { color: var(--accent2); }
+.chip:active { background: var(--accent); color: var(--ink); }
+.busy::after { border-top-color: var(--accent); }
+.toast { background: var(--s3); }
+.empty-slot, .slot .add { border-color: #2a3c58; }
+input[type=range]::-webkit-slider-thumb { background: var(--accent); }
+input[type=range]::-moz-range-thumb { background: var(--accent); }
