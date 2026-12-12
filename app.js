@@ -21,6 +21,7 @@ const ICON = {
   more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>',
+  bw: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>',
   swap: '<svg viewBox="0 0 24 24"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg>',
 };
 
@@ -86,6 +87,7 @@ const S = {
   photos: new Map(),
   fields: [], // custom measurements: { id, name, unit }
   view: 'timeline',
+  bw: localStorage.getItem('bw') === '1', // black-and-white photo filter
   pose: 'front',
   cmp: { a: null, b: null, mode: 'overlay', opacity: 1, align: false },
   tl: { pose: 'front', playing: true, i: 0, timer: null, layer: 0 },
@@ -326,7 +328,14 @@ function render() {
   else renderTimelapse();
 }
 
-const topbar = (title, right = '') => `<header class="top"><h1>${title}</h1>${right}</header>`;
+const bwBtn = () => `<button class="icon-btn bw-btn ${S.bw ? 'on' : ''}" data-act="bw" aria-label="Black and white" aria-pressed="${S.bw}">${ICON.bw}</button>`;
+const topbar = (title, right = '') => `<header class="top"><h1>${title}</h1><div class="top-r">${bwBtn()}${right}</div></header>`;
+function setBW(on) {
+  S.bw = on;
+  localStorage.setItem('bw', on ? '1' : '0');
+  document.body.classList.toggle('bw', on);
+  document.querySelectorAll('.bw-btn').forEach((b) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+}
 const poseSeg = (cur, act) =>
   `<div class="seg">${POSES.map((p) => `<button class="${p.k === cur ? 'on' : ''}" data-act="${act}" data-v="${p.k}">${p.l}</button>`).join('')}</div>`;
 
@@ -1094,11 +1103,13 @@ app.addEventListener('click', async (e) => {
   }
   else if (act === 'tlpose') { S.tl.pose = v; S.tl.i = 0; S.tl.playing = true; render(); }
   else if (act === 'playpause') toggleTimelapse();
+  else if (act === 'bw') { setBW(!S.bw); toast(S.bw ? 'Black & white on' : 'Black & white off', 1200); }
 });
 
 /* ---------- start ---------- */
 (async () => {
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* optional */ }
+  document.body.classList.toggle('bw', S.bw);
   await load();
   render();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

@@ -1,5 +1,5 @@
 // Offline support: keeps the app and the body-detection files cached on the phone.
-const VERSION = 'progress-v4';
+const VERSION = 'progress-v5';
 const SHELL = ['./', './index.html', './style.css', './app.js', './align.js', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
