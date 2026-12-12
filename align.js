@@ -5,30 +5,24 @@ const VER = '1.4.0';
 const CDN = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}`;
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 
-// Every photo is shown inside a 3:4 frame. Its placement is stored as
-// { w, l, t }: image width and left offset as fractions of frame width,
-// top offset as a fraction of frame height.
-export const FRAME = 3 / 4;
-const TORSO = 0.27; // shoulder-to-hip distance, as a share of frame height
-const CY = 0.43;    // vertical position of the torso centre in the frame
+// Each photo stores where the torso is: c = torso centre and T = shoulder-to-hip
+// length, both in that photo's pixels. Photos are lined up by matching these to
+// a reference photo (the Before photo in Compare, the first one in Timelapse).
 
-export function defaultAlign(w, h) {
-  const aspect = w / h;
-  if (aspect <= FRAME) {
-    const fw = aspect / FRAME;
-    return { w: fw, l: (1 - fw) / 2, t: 0 };
-  }
-  const fh = (h / w) * FRAME;
-  return { w: 1, l: 0, t: (1 - fh) / 2 };
+export function defaultBody(w, h) {
+  return { c: { x: w / 2, y: h / 2 }, T: h * 0.3 };
 }
 
-// sm = shoulder midpoint, hm = hip midpoint, in image pixels.
-export function computeAlign(sm, hm, w, h) {
+export function bodyFromPoints(sm, hm) {
   const T = Math.hypot(sm.x - hm.x, sm.y - hm.y);
   if (!(T > 4)) return null;
-  const cx = (sm.x + hm.x) / 2, cy = (sm.y + hm.y) / 2;
-  const k = (TORSO / FRAME) / T; // frame-width units per pixel
-  return { w: w * k, l: 0.5 - cx * k, t: CY - cy * k * FRAME };
+  return { c: { x: (sm.x + hm.x) / 2, y: (sm.y + hm.y) / 2 }, T };
+}
+
+// Converts the old fixed-template alignment ({w,l,t} in a 3:4 frame) to c/T.
+export function bodyFromLegacy(a, w, h) {
+  const hf = a.w * (h / w) * 0.75;
+  return { c: { x: ((0.5 - a.l) / a.w) * w, y: ((0.43 - a.t) / hf) * h }, T: (0.27 / hf) * h };
 }
 
 let landmarkerP = null;
@@ -63,7 +57,7 @@ function guessPose(P, sm, T) {
   return 'front';
 }
 
-// source: canvas or image element. Returns { align, pose } or null if no body found.
+// source: canvas or image element. Returns { body, pose } or null if no body found.
 export async function autoAlign(source, w, h) {
   const lm = await getLandmarker();
   const res = lm.detect(source);
@@ -71,7 +65,7 @@ export async function autoAlign(source, w, h) {
   if (!p) return null;
   const P = (i) => ({ x: p[i].x * w, y: p[i].y * h });
   const sm = mid(P(11), P(12)), hm = mid(P(23), P(24));
-  const align = computeAlign(sm, hm, w, h);
-  if (!align) return null;
-  return { align, pose: guessPose(P, sm, dist(sm, hm)) };
+  const body = bodyFromPoints(sm, hm);
+  if (!body) return null;
+  return { body, pose: guessPose(P, sm, dist(sm, hm)) };
 }

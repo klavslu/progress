@@ -1,4 +1,4 @@
-import { autoAlign, computeAlign, defaultAlign, preload } from './align.js';
+import { autoAlign, bodyFromPoints, bodyFromLegacy, defaultBody, preload } from './align.js';
 
 const POSES = [
   { k: 'side', l: 'Side' },
@@ -94,6 +94,7 @@ async function load() {
   S.fields = (f && f.list) || [];
   S.checkins = c.sort(byDate);
   S.photos = new Map(p.map((x) => [x.id, x]));
+  for (const ph of S.photos.values()) if (migratePhoto(ph)) await put('photos', ph);
 }
 
 const urls = new Map();
@@ -141,13 +142,32 @@ async function saveCheckin(c) {
 }
 
 /* ---------- image helpers ---------- */
+// older versions stored a fixed-template placement; convert it once
+function migratePhoto(ph) {
+  if (ph.T) return false;
+  Object.assign(ph, ph.align ? bodyFromLegacy(ph.align, ph.w, ph.h) : defaultBody(ph.w, ph.h));
+  delete ph.align;
+  return true;
+}
+// where photo pid sits inside a frame shaped like reference photo rid
+function placed(pid, rid) {
+  const P = S.photos.get(pid), R = S.photos.get(rid) || P;
+  const k = R.T / P.T;
+  return { w: (P.w * k) / R.w, l: (R.c.x - P.c.x * k) / R.w, t: (R.c.y - P.c.y * k) / R.h };
+}
+// inverse of placed(): store a hand-adjusted placement on the photo
+function setPlaced(a, P, R) {
+  const k = (a.w * R.w) / P.w;
+  P.T = R.T / k;
+  P.c = { x: (R.c.x - a.l * R.w) / k, y: (R.c.y - a.t * R.h) / k };
+}
+const aspectOf = (rid) => { const R = S.photos.get(rid); return R ? `aspect-ratio:${R.w}/${R.h}` : ''; };
 const imgStyle = (a) => `left:${(a.l * 100).toFixed(3)}%;top:${(a.t * 100).toFixed(3)}%;width:${(a.w * 100).toFixed(3)}%`;
-const imgTag = (id, kind = 'full') => {
-  const p = S.photos.get(id);
-  return p ? `<img src="${url(id, kind)}" style="${imgStyle(p.align)}" alt="" draggable="false">` : '';
-};
-const frame = (id, { thumb = false, cls = '' } = {}) =>
-  `<div class="frame ${cls}">${id ? imgTag(id, thumb ? 'thumb' : 'full') : ''}</div>`;
+const imgTag = (id, ref = id) =>
+  S.photos.get(id) ? `<img src="${url(id)}" style="${imgStyle(placed(id, ref))}" alt="" draggable="false">` : '';
+// small cropped preview (timeline, pickers)
+const frame = (id) =>
+  `<div class="frame">${id && S.photos.get(id) ? `<img class="cover" src="${url(id, 'thumb')}" alt="" draggable="false">` : ''}</div>`;
 
 function scaleTo(src, max) {
   const r = Math.min(1, max / Math.max(src.width, src.height));
@@ -159,14 +179,14 @@ function scaleTo(src, max) {
 }
 const toBlob = (c, q) => new Promise((res) => c.toBlob(res, 'image/jpeg', q));
 
-async function makePhoto(source, { taken = null, align = null } = {}) {
+async function makePhoto(source, { taken = null, body = null } = {}) {
   const full = scaleTo(source, 1600);
   const thumb = scaleTo(source, 420);
   let pose = null, auto = false;
-  if (!align) {
+  if (!body) {
     try {
       const r = await autoAlign(full, full.width, full.height);
-      if (r) { align = r.align; pose = r.pose; auto = true; }
+      if (r) { body = r.body; pose = r.pose; auto = true; }
     } catch (e) { console.warn('auto-align unavailable', e); }
   }
   const rec = {
@@ -174,7 +194,7 @@ async function makePhoto(source, { taken = null, align = null } = {}) {
     blob: await toBlob(full, 0.86),
     thumb: await toBlob(thumb, 0.8),
     w: full.width, h: full.height,
-    align: align || defaultAlign(full.width, full.height),
+    ...(body || defaultBody(full.width, full.height)),
     auto, taken,
   };
   return { rec, pose };
@@ -360,7 +380,7 @@ function renderTimeline() {
         <div class="w num">${w}</div>
       </div>
       ${measureChips(c, idx)}
-      <div class="thumbs">${POSES.map((p) => (c.photos[p.k] ? frame(c.photos[p.k], { thumb: true }) : `<div class="frame empty-slot"><span>${p.l}</span></div>`)).join('')}</div>
+      <div class="thumbs">${POSES.map((p) => (c.photos[p.k] ? frame(c.photos[p.k]) : `<div class="frame empty-slot"><span>${p.l}</span></div>`)).join('')}</div>
     </li>`;
   }).join('');
   app.innerHTML = `${topbar('Progress', more)}${summary}<ul class="list">${items}</ul>
@@ -408,7 +428,7 @@ function openEditor(id) {
       const pid = d.photos[p.k];
       let inner;
       if (busy.has(p.k)) inner = `<div class="frame add busy"><span class="busy-l">Aligning…</span></div>`;
-      else if (pid) inner = frame(pid, { thumb: true });
+      else if (pid) inner = frame(pid);
       else inner = `<div class="frame add">+</div>`;
       return `<div class="slot" data-pose="${p.k}">${inner}<div class="slot-l">${p.l}</div></div>`;
     }).join('');
@@ -540,12 +560,12 @@ function renderCompare() {
   const tag = (c, label) => `${label} · ${fmtShort(c.date)}${c.weight != null ? ` <span class="muted">${fmtKg(c.weight)} kg</span>` : ''}`;
 
   if (C.mode === 'sbs') {
-    html += `<div class="sbs">${frame(pa)}${frame(pb)}</div>`;
+    html += `<div class="sbs"><div class="frame" style="${aspectOf(pa)}">${imgTag(pa)}</div><div class="frame" style="${aspectOf(pa)}">${imgTag(pb, pa)}</div></div>`;
   } else {
     html += `<div class="stage ${C.align ? 'align-on' : ''}" id="stage">
-      <div class="frame" id="ov">
+      <div class="frame" id="ov" style="${aspectOf(pa)}">
         <div class="layer">${imgTag(pa)}</div>
-        <div class="layer" id="topL" style="opacity:${C.align ? 0.5 : C.opacity}">${imgTag(pb)}</div>
+        <div class="layer" id="topL" style="opacity:${C.align ? 0.5 : C.opacity}">${imgTag(pb, pa)}</div>
         <div class="badge" id="badge">${tag(B, 'After')}</div>
       </div>
     </div>`;
@@ -589,10 +609,10 @@ function renderCompare() {
       <div class="hint">Hold the photo to see Before</div>`;
   }
   app.innerHTML = html;
-  if (C.mode === 'overlay') bindStage(A, B, pb, tag);
+  if (C.mode === 'overlay') bindStage(A, B, pa, pb, tag);
 }
 
-function bindStage(A, B, pb, tag) {
+function bindStage(A, B, pa, pb, tag) {
   const stage = $('#stage'), topL = $('#topL'), badge = $('#badge'), ov = $('#ov');
   const op = $('#op');
   if (op) op.addEventListener('input', () => { S.cmp.opacity = +op.value; topL.style.opacity = op.value; });
@@ -608,15 +628,15 @@ function bindStage(A, B, pb, tag) {
   }
 
   // align mode: drag / pinch the top photo
-  const photo = S.photos.get(pb);
+  const photo = S.photos.get(pb), ref = S.photos.get(pa);
   const img = $('img', topL);
-  const a = { ...photo.align };
+  const a = placed(pb, pa);
   const apply = () => { img.setAttribute('style', imgStyle(a)); };
   const pts = new Map();
   let saveT;
   const save = () => {
     clearTimeout(saveT);
-    saveT = setTimeout(async () => { photo.align = { ...a }; photo.auto = false; await put('photos', photo); }, 250);
+    saveT = setTimeout(async () => { setPlaced(a, photo, ref); photo.auto = false; await put('photos', photo); }, 250);
   };
   stage._zoom = (f) => {
     const cx = 0.5, cy = 0.5;
@@ -665,7 +685,7 @@ async function realign(photo) {
   const c = scaleTo(bmp, 1600);
   const r = await autoAlign(c, c.width, c.height);
   if (!r) return false;
-  photo.align = r.align;
+  Object.assign(photo, r.body);
   photo.auto = true;
   await put('photos', photo);
   return true;
@@ -676,7 +696,7 @@ function openPicker(which) {
   const cur = S.cmp[which];
   const { el, close } = openSheet(
     `<div class="sheet-h"><button data-x="close">Close</button><div class="t">${which === 'a' ? 'Before' : 'After'}</div><span style="min-width:60px"></span></div>
-     <div class="grid3">${[...list].reverse().map((c) => `<div class="it ${c.id === cur ? 'on' : ''}" data-id="${c.id}">${frame(c.photos[S.pose], { thumb: true })}<div class="m">${fmtShort(c.date)}</div><div class="k num">${fmtKg(c.weight)} kg</div></div>`).join('')}</div>`
+     <div class="grid3">${[...list].reverse().map((c) => `<div class="it ${c.id === cur ? 'on' : ''}" data-id="${c.id}">${frame(c.photos[S.pose])}<div class="m">${fmtShort(c.date)}</div><div class="k num">${fmtKg(c.weight)} kg</div></div>`).join('')}</div>`
   );
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-x]')) { close(); return; }
@@ -702,7 +722,7 @@ function renderTimelapse() {
     return;
   }
   if (S.tl.i >= list.length) S.tl.i = 0;
-  html += `<div class="stage"><div class="frame tl" id="tl"><div class="layer" id="l0"></div><div class="layer" id="l1"></div>
+  html += `<div class="stage"><div class="frame tl" id="tl" style="${aspectOf(list[0].photos[S.tl.pose])}"><div class="layer" id="l0"></div><div class="layer" id="l1"></div>
     <div class="cap"><div class="cap-d" id="capd"></div><div class="cap-w num" id="capw"></div></div></div></div>
     <div class="tl-bar">
       <button class="play" data-act="playpause" aria-label="Play or pause">${S.tl.playing ? ICON.pause : ICON.play}</button>
@@ -726,7 +746,7 @@ function tlShow(i) {
   S.tl.layer ^= 1;
   const L = $('#l' + S.tl.layer), O = $('#l' + (S.tl.layer ^ 1));
   if (!L) return;
-  L.innerHTML = imgTag(c.photos[S.tl.pose]);
+  L.innerHTML = imgTag(c.photos[S.tl.pose], list[0].photos[S.tl.pose]);
   L.classList.add('show');
   O.classList.remove('show');
   $('#capd').textContent = fmtShort(c.date);
@@ -878,7 +898,7 @@ async function backup() {
   toast('Preparing backup…', 0);
   const photos = [];
   for (const p of S.photos.values()) {
-    photos.push({ id: p.id, w: p.w, h: p.h, align: p.align, auto: p.auto, taken: p.taken || null, data: await blobToB64(p.blob) });
+    photos.push({ id: p.id, w: p.w, h: p.h, c: p.c, T: p.T, auto: p.auto, taken: p.taken || null, data: await blobToB64(p.blob) });
   }
   const json = JSON.stringify({ app: 'progress-photos', v: 1, exported: new Date().toISOString(), checkins: S.checkins, fields: S.fields, photos });
   const name = `progress-backup-${todayISO()}.json`;
@@ -924,7 +944,8 @@ async function restore() {
     const blob = await b64ToBlob(p.data);
     const bmp = await createImageBitmap(blob);
     const thumb = await toBlob(scaleTo(bmp, 420), 0.8);
-    const rec = { id: p.id, blob, thumb, w: p.w, h: p.h, align: p.align, auto: p.auto, taken: p.taken };
+    const rec = { id: p.id, blob, thumb, w: p.w, h: p.h, c: p.c, T: p.T, align: p.align, auto: p.auto, taken: p.taken };
+    migratePhoto(rec);
     await put('photos', rec);
     S.photos.set(rec.id, rec);
   }
@@ -1001,7 +1022,7 @@ async function addDemo() {
     for (const p of POSES) {
       const j = { s: 0.88 + Math.random() * 0.2, x: (Math.random() - 0.5) * 140, y: (Math.random() - 0.5) * 60 };
       const f = drawFigure(p.k, m / (months - 1), j);
-      const { rec } = await makePhoto(f.canvas, { align: computeAlign(f.sm, f.hm, 1200, 1600) });
+      const { rec } = await makePhoto(f.canvas, { body: bodyFromPoints(f.sm, f.hm) });
       await put('photos', rec);
       S.photos.set(rec.id, rec);
       photos[p.k] = rec.id;
@@ -1037,11 +1058,16 @@ app.addEventListener('click', async (e) => {
   else if (act === 'align') { S.cmp.align = !S.cmp.align; render(); }
   else if (act === 'zoom') { const st = $('#stage'); st && st._zoom && st._zoom(+v); }
   else if (act === 'reset' || act === 'auto') {
+    const A = S.checkins.find((c) => c.id === S.cmp.a);
     const B = S.checkins.find((c) => c.id === S.cmp.b);
     const photo = B && S.photos.get(B.photos[S.pose]);
-    if (!photo) return;
+    const ref = A && S.photos.get(A.photos[S.pose]);
+    if (!photo || !ref) return;
     if (act === 'reset') {
-      photo.align = defaultAlign(photo.w, photo.h); photo.auto = false;
+      const s = Math.min(ref.w / photo.w, ref.h / photo.h); // fit inside, centred
+      const w = (photo.w * s) / ref.w, hh = (photo.h * s) / ref.h;
+      setPlaced({ w, l: (1 - w) / 2, t: (1 - hh) / 2 }, photo, ref);
+      photo.auto = false;
       await put('photos', photo);
     } else {
       toast('Detecting body…', 0);
